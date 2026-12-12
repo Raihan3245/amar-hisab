@@ -1,12 +1,24 @@
 
 import { useState } from "react";
+import { registerPlugin, Capacitor } from "@capacitor/core";
 import type { Transaction } from "../App";
+import { supabase } from "../lib/supabase";
 
 interface Props {
   transactions: Transaction[];
   onLogout: () => void;
   userEmail: string;
 }
+
+interface PdfExportPlugin {
+  exportPdf(options: {
+    transactions: Transaction[];
+    fromDate: string;
+    toDate: string;
+  }): Promise<void>;
+}
+
+const PdfExport = registerPlugin<PdfExportPlugin>("PdfExport");
 
 function formatBDT(amount: number) {
   return "৳" + amount.toLocaleString("bn-BD");
@@ -29,20 +41,32 @@ function escapeHtml(value: string) {
     .replace(/'/g, "&#039;");
 }
 
+/*
+ * WEB VERSION PDF EXPORT
+ *
+ * এই function আগের মতোই রাখা হয়েছে।
+ * Web browser-এ window.print() ব্যবহার করবে।
+ */
 function exportTransactionsToPdf(
-  transactions: Transaction[]
+  transactions: Transaction[],
+  fromDate: string,
+  toDate: string
 ) {
-  const totalIncome = transactions
+  const filteredTransactions = transactions.filter((t) => {
+    return t.date >= fromDate && t.date <= toDate;
+  });
+
+  const totalIncome = filteredTransactions
     .filter((t) => t.type === "income")
     .reduce((sum, t) => sum + t.amount, 0);
 
-  const totalExpense = transactions
+  const totalExpense = filteredTransactions
     .filter((t) => t.type === "expense")
     .reduce((sum, t) => sum + t.amount, 0);
 
   const balance = totalIncome - totalExpense;
 
-  const sortedTransactions = [...transactions].sort(
+  const sortedTransactions = [...filteredTransactions].sort(
     (a, b) => {
       const dateA = new Date(
         `${a.date}T${a.time || "00:00"}`
@@ -202,9 +226,10 @@ function exportTransactionsToPdf(
 
     <body>
       <div class="brand">
-        <h1>আমার ওয়ালেট — লেনদেনের রিপোর্ট</h1>
+        <h1>আমার হিসাব — লেনদেনের রিপোর্ট</h1>
+
         <div class="subtitle">
-          সম্পূর্ণ লেনদেনের তালিকা
+          ${formatDate(fromDate)} থেকে ${formatDate(toDate)}
         </div>
       </div>
 
@@ -249,7 +274,7 @@ function exportTransactionsToPdf(
             `
               <tr>
                 <td colspan="6" style="text-align:center">
-                  কোনো লেনদেন নেই
+                  এই তারিখের মধ্যে কোনো লেনদেন নেই
                 </td>
               </tr>
             `
@@ -300,6 +325,132 @@ export default function Settings({
   const [budget, setBudget] =
     useState("30000");
 
+  // PDF date states
+  const [showExportOptions, setShowExportOptions] =
+    useState(false);
+
+  const [fromDate, setFromDate] =
+    useState("");
+
+  const [toDate, setToDate] =
+    useState("");
+
+  // Password change states
+  const [showPasswordChange, setShowPasswordChange] =
+    useState(false);
+
+  const [newPassword, setNewPassword] =
+    useState("");
+
+  const [confirmPassword, setConfirmPassword] =
+    useState("");
+
+  const [changingPassword, setChangingPassword] =
+    useState(false);
+
+  async function handleChangePassword() {
+    if (!newPassword || !confirmPassword) {
+      window.alert(
+        "দয়া করে সবগুলো ঘর পূরণ করুন।"
+      );
+      return;
+    }
+
+    if (newPassword.length < 6) {
+      window.alert(
+        "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।"
+      );
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      window.alert(
+        "নতুন পাসওয়ার্ড এবং নিশ্চিত পাসওয়ার্ড মিলছে না।"
+      );
+      return;
+    }
+
+    setChangingPassword(true);
+
+    const { error } =
+      await supabase.auth.updateUser({
+        password: newPassword,
+      });
+
+    setChangingPassword(false);
+
+    if (error) {
+      window.alert(
+        "পাসওয়ার্ড পরিবর্তন করা যায়নি।\n" +
+        error.message
+      );
+      return;
+    }
+
+    window.alert(
+      "পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।"
+    );
+
+    setNewPassword("");
+    setConfirmPassword("");
+    setShowPasswordChange(false);
+  }
+
+  async function handleExportPdf() {
+    if (!fromDate || !toDate) {
+      window.alert(
+        "দয়া করে শুরু এবং শেষের তারিখ নির্বাচন করুন।"
+      );
+      return;
+    }
+
+    if (fromDate > toDate) {
+      window.alert(
+        "শুরুর তারিখ শেষের তারিখের পরে হতে পারবে না।"
+      );
+      return;
+    }
+
+    /*
+     * ANDROID APP
+     *
+     * Android app হলে native PdfExport plugin ব্যবহার হবে।
+     * এতে browser/Chrome/window.print() ব্যবহার হবে না।
+     */
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await PdfExport.exportPdf({
+          transactions,
+          fromDate,
+          toDate,
+        });
+
+        setShowExportOptions(false);
+      } catch (error) {
+        console.error("Native PDF export error:", error);
+
+        window.alert(
+          "PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"
+        );
+      }
+
+      return;
+    }
+
+    /*
+     * WEB VERSION
+     *
+     * Web browser-এ আগের PDF export-ই থাকবে।
+     */
+    exportTransactionsToPdf(
+      transactions,
+      fromDate,
+      toDate
+    );
+
+    setShowExportOptions(false);
+  }
+
   return (
     <div className="flex flex-col">
 
@@ -345,11 +496,56 @@ export default function Settings({
             label="PDF হিসেবে ডেটা এক্সপোর্ট করুন"
             color="text-slate-700"
             onClick={() =>
-              exportTransactionsToPdf(
-                transactions
+              setShowExportOptions(
+                !showExportOptions
               )
             }
           />
+
+          {showExportOptions && (
+            <div className="px-4 pb-4">
+
+              <div className="h-px bg-slate-100 mb-4" />
+
+              <p className="text-slate-600 text-sm mb-3">
+                কোন সময়ের ডেটা PDF করতে চান?
+              </p>
+
+              <label className="block text-slate-600 text-sm mb-2">
+                শুরু তারিখ
+              </label>
+
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) =>
+                  setFromDate(e.target.value)
+                }
+                className="w-full px-4 py-3 rounded-xl border border-slate-200 outline-none focus:border-teal-500 text-sm"
+              />
+
+              <label className="block text-slate-600 text-sm mb-2 mt-3">
+                শেষ তারিখ
+              </label>
+
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) =>
+                  setToDate(e.target.value)
+                }
+                className="w-full px-4 py-3 rounded-xl border border-slate-200 outline-none focus:border-teal-500 text-sm"
+              />
+
+              <button
+                onClick={handleExportPdf}
+                className="w-full mt-4 py-3 rounded-xl bg-teal-600 text-white font-semibold text-sm active:scale-95 transition-transform"
+              >
+                📄 PDF এক্সপোর্ট করুন
+              </button>
+
+            </div>
+          )}
 
           <Divider />
 
@@ -366,7 +562,7 @@ export default function Settings({
           <p className="text-slate-700 font-semibold text-sm px-4 pt-4 pb-2">
             অ্যাপ সম্পর্কে
           </p>
-          
+
           <div className="flex items-center gap-3 px-4 py-3">
             <span className="text-xl">
               ℹ️
@@ -394,6 +590,67 @@ export default function Settings({
               ARIFIN MAHMUD
             </span>
           </div>
+        </div>
+
+        {/* Password Change */}
+        <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
+
+          <ActionRow
+            icon="🔑"
+            label="পাসওয়ার্ড পরিবর্তন করুন"
+            color="text-slate-700"
+            onClick={() =>
+              setShowPasswordChange(
+                !showPasswordChange
+              )
+            }
+          />
+
+          {showPasswordChange && (
+            <div className="px-4 pb-4">
+
+              <div className="h-px bg-slate-100 mb-4" />
+
+              <label className="block text-slate-600 text-sm mb-2">
+                নতুন পাসওয়ার্ড
+              </label>
+
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) =>
+                  setNewPassword(e.target.value)
+                }
+                placeholder="নতুন পাসওয়ার্ড লিখুন"
+                className="w-full px-4 py-3 rounded-xl border border-slate-200 outline-none focus:border-teal-500 text-sm"
+              />
+
+              <label className="block text-slate-600 text-sm mb-2 mt-3">
+                নতুন পাসওয়ার্ড আবার লিখুন
+              </label>
+
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) =>
+                  setConfirmPassword(e.target.value)
+                }
+                placeholder="পাসওয়ার্ড নিশ্চিত করুন"
+                className="w-full px-4 py-3 rounded-xl border border-slate-200 outline-none focus:border-teal-500 text-sm"
+              />
+
+              <button
+                onClick={handleChangePassword}
+                disabled={changingPassword}
+                className="w-full mt-4 py-3 rounded-xl bg-teal-600 text-white font-semibold text-sm active:scale-95 transition-transform disabled:opacity-60"
+              >
+                {changingPassword
+                  ? "পরিবর্তন হচ্ছে..."
+                  : "পাসওয়ার্ড পরিবর্তন করুন"}
+              </button>
+
+            </div>
+          )}
         </div>
 
         {/* Logout */}
@@ -510,3 +767,4 @@ function Divider() {
     <div className="h-px bg-slate-100 mx-4" />
   );
 }
+
