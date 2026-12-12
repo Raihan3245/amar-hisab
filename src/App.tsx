@@ -32,8 +32,15 @@ export default function App() {
   const [session, setSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
-  const [page, setPage] = useState<Page>("dashboard");
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  // Password recovery mode
+  const [passwordRecovery, setPasswordRecovery] =
+    useState(false);
+
+  const [page, setPage] =
+    useState<Page>("dashboard");
+
+  const [transactions, setTransactions] =
+    useState<Transaction[]>([]);
 
   const [editingType, setEditingType] =
     useState<TransactionType>("expense");
@@ -60,8 +67,25 @@ export default function App() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      (event, session) => {
         setSession(session);
+
+        // Password reset link detected
+        if (event === "PASSWORD_RECOVERY") {
+          setPasswordRecovery(true);
+        }
+
+        // Normal login
+        if (event === "SIGNED_IN") {
+          if (!passwordRecovery) {
+            setPasswordRecovery(false);
+          }
+        }
+
+        // Logout
+        if (event === "SIGNED_OUT") {
+          setPasswordRecovery(false);
+        }
       }
     );
 
@@ -75,7 +99,7 @@ export default function App() {
   // ==============================
 
   useEffect(() => {
-    if (!session?.user?.id) {
+    if (!session?.user?.id || passwordRecovery) {
       setTransactions([]);
       return;
     }
@@ -112,7 +136,7 @@ export default function App() {
     };
 
     loadTransactions();
-  }, [session]);
+  }, [session, passwordRecovery]);
 
   // ==============================
   // ADD TRANSACTION
@@ -296,6 +320,7 @@ export default function App() {
 
     setTransactions([]);
     setEditingTransaction(null);
+    setPasswordRecovery(false);
     setPage("dashboard");
     setSession(null);
   };
@@ -352,13 +377,15 @@ export default function App() {
   }
 
   // ==============================
-  // LOGIN
+  // LOGIN / PASSWORD RECOVERY
   // ==============================
 
-  if (!session) {
+  if (!session || passwordRecovery) {
     return (
       <Login
-        onLogin={() => {}}
+        onLogin={() => {
+          setPasswordRecovery(false);
+        }}
       />
     );
   }
